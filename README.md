@@ -22,14 +22,16 @@
 
 ```
 dsh-web-tray/
+├── src/
+│   └── DshWebTray.cs          # 单文件 exe 源码（C# WinForms）
 ├── bin/
 │   └── dsh-web                 # WSL 侧后台管理器
-├── windows/
-│   ├── dsh-web-tray.ps1        # 托盘主程序（PowerShell + WinForms）
-│   ├── dsh-web-tray.vbs        # 无窗口启动托盘
-│   ├── dsh-web-autostart.vbs   # 登录时启动 dsh web
-│   ├── install.ps1             # 创建桌面/开始菜单/自启快捷方式
-│   ├── README.txt              # 面向使用者的说明
+├── windows/                    # 旧版 PowerShell 托盘
+│   ├── dsh-web-tray.ps1
+│   ├── dsh-web-tray.vbs
+│   ├── dsh-web-autostart.vbs
+│   ├── install.ps1
+│   ├── README.txt
 │   └── icons/
 │       ├── dsh-web-running.ico
 │       └── dsh-web-stopped.ico
@@ -37,7 +39,9 @@ dsh-web-tray/
 │   └── build-icons.js          # 从 dsh favicon 生成多尺寸 ICO
 ├── docs/
 │   └── menu-preview.png
-├── install.sh
+├── build.cmd                   # 调用系统 csc.exe 编译 exe
+├── build.sh                    # WSL 里构建（自动暂存到 Windows 临时目录）
+├── install.sh                  # 部署 PowerShell 版
 └── README.md
 ```
 
@@ -74,6 +78,33 @@ cd ~/projects/profession/dsh-web-tray
 DSH_WSL_DISTRO=Debian DSH_WSL_USER=me DSH_WEB_PORT=3090 ./install.sh --refresh-config
 DSH_WIN_APPDIR=/mnt/c/Users/<you>/AppData/Local/DSH ./install.sh --restart
 ```
+
+## 单文件 exe（推荐）
+
+`release/DSHWebTray.exe` 是完整的托盘程序，不依赖仓库里的 PowerShell/VBS 文件：
+
+- **首次运行**：自动探测 WSL 发行版、用户、dsh 位置和端口，生成
+  `%LOCALAPPDATA%\DSH\dsh-web-tray.config.ps1`，部署 `dsh-web` 到 WSL，
+  创建桌面/开始菜单快捷方式，然后启动托盘
+- **日常运行**：双击 exe 或快捷方式
+- **命令行**：
+  - `DSHWebTray.exe --install` 重新探测并写配置
+  - `DSHWebTray.exe --start-web` 只启动 dsh web（登录自启快捷方式用）
+  - `DSHWebTray.exe --uninstall` 删除快捷方式和开机自启
+  - `DSHWebTray.exe --diagnose` 把探测结果写到 `%TEMP%\dsh-web-tray-diagnose.txt`
+
+运行时依赖 Windows 10/11 自带的 .NET Framework 4.8，不需要安装 .NET SDK，
+也不需要管理员权限。exe 未签名，首次运行 SmartScreen 可能提示「更多信息 →
+仍要运行」。
+
+构建：
+
+```bash
+./build.sh          # 用系统 csc.exe 编译到 release/DSHWebTray.exe
+```
+
+`release/` 是构建产物，不提交到 git；发布时上传到 GitHub Releases。
+旧版 PowerShell 托盘仍在 `windows/`，与 exe 共用同一个配置文件。
 
 ## 两个开机自启
 

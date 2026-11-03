@@ -11,3 +11,6 @@
 
 # generated per-machine config
 dsh-web-tray.config.ps1
+
+# build output
+/release/
