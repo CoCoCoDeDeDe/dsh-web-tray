@@ -10,6 +10,7 @@
 - **现代菜单**：自绘圆角卡片、品牌蓝高亮、图标与文字视觉中心对齐、跟随浅色/深色主题
 - **后台托管**：WSL 侧用 `setsid` 启动，关闭终端不影响 dsh web
 - **双击打开**：双击托盘图标切到已打开的 DSH 窗口，没有则新开一个；服务未运行时先询问
+- **自动重新认证**：打开 Web UI 时带上 dsh 的启动 token，cookie 过期也能恢复
 - **两个独立自启开关**：
   - 托盘开机自启
   - dsh web 开机自启（独立 Startup 快捷方式，不依赖托盘）
@@ -115,8 +116,11 @@ DSH_WIN_APPDIR=/mnt/c/Users/<you>/AppData/Local/DSH ./install.sh --restart
 ~/.local/bin/dsh-web stop
 ~/.local/bin/dsh-web restart
 ~/.local/bin/dsh-web status
+~/.local/bin/dsh-web url
 ~/.local/bin/dsh-web logs
 ```
+
+`url` 打印当前实例带 token 的地址（仅托盘启动的实例有）。
 
 - 日志：`~/.local/state/dsh-web/web.log`
 - PID：`~/.local/state/dsh-web/web.pid`
@@ -183,10 +187,29 @@ git remote add origin git@gitee.com:<you>/dsh-web-tray.git
 git push -u origin main
 ```
 
+## 浏览器认证
+
+dsh web 用 cookie 认证（默认 30 天，绑定 `Host`）。cookie 丢失或过期后，
+直接访问 `http://127.0.0.1:3080/` 会显示：
+
+```text
+dsh web authentication required; reopen the URL printed by dsh web.
+```
+
+托盘启动实例时会记录 dsh 打印的带 `token` 的 URL，把 token 和进程 pid
+一起存到 `~/.local/state/dsh-web/web.url`。菜单「打开 Web UI」和双击托盘
+新开标签时都用这个 URL，会重新认证并刷新 cookie。
+
+限制：只有通过 `dsh-web start` 启动的实例才有这个 URL。如果你在终端里
+手动运行 `dsh web`，托盘只能拿到裸地址（cookie 仍然有效时可用）。遇到
+401 时，用托盘「重启」让服务回到托盘管理即可。
+
 ## 说明
 
 - 停止/重启 dsh web 会中断当前浏览器页面，刷新即可恢复。
 - 托盘管理 `dsh-web-tray.config.ps1` 里配置的地址（默认 `127.0.0.1:3080`）。
+- 页面显示 `dsh web authentication required` 时，点托盘「打开 Web UI」重新认证；
+  仍不行就用「重启」让服务归托盘管理。
 - 如果托盘图标被 Windows 折叠到 `^` 溢出区，拖到任务栏即可常驻。
 - 若更改 Windows 显示缩放，退出托盘再启动会按新 DPI 重载。
 - dsh 鲸鱼图标来自 dsh 自带 favicon，版权归 DeepSeek；本仓库只做 Windows 图标包装。

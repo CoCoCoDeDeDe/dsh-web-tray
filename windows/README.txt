@@ -43,6 +43,14 @@ dsh web 开机自启：
 切换开关会立即创建/删除 Startup 快捷方式，但“自动启动服务”
 只在下一次 Windows 登录时发生。本次想立即启动，点托盘里的“启动”。
 
+浏览器认证
+----------
+  dsh web 用 cookie 认证（默认 30 天）。cookie 丢失后直接访问裸地址会显示
+  "dsh web authentication required"。
+  托盘会用启动时 dsh 打印的 token URL 打开，自动重新认证。
+  只有通过 dsh-web start 启动的实例才有这个 token；手动在终端启动的实例
+  托盘拿不到，遇到 401 请用托盘“重启”一次。
+
 WSL 命令
 --------
   ~/.local/bin/dsh-web start

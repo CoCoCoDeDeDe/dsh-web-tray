@@ -640,13 +640,30 @@ function Do-Action([string]$Action) {
     }
 }
 
+# Prefer the launch-token URL of the instance this tray started. That URL
+# re-authenticates the browser even after its 30-day cookie has expired; the
+# bare URL would answer 401 in that case.
+function Get-WebUrl {
+    try {
+        $r = Invoke-DshWeb 'url'
+        if ($r.Code -eq 0) {
+            $u = $r.Text.Trim()
+            if ($u -match '^https?://[^\s]+$') { return $u }
+        }
+    } catch {
+        Write-TrayError ($_ | Out-String)
+    }
+    return $script:WebUrl
+}
+
 function Open-Web {
     if (-not $script:Running) {
         Do-Action 'start'
         if (-not $script:Running) { return }
     }
+    $url = Get-WebUrl
     try {
-        Start-Process $script:WebUrl
+        Start-Process $url
     } catch {
         Write-TrayError ($_ | Out-String)
         Show-Balloon ('无法打开浏览器：' + $_.Exception.Message) 'Error'
@@ -677,8 +694,9 @@ function Open-FromTray {
         }
     }
 
+    $url = Get-WebUrl
     try {
-        Start-Process $script:WebUrl
+        Start-Process $url
     } catch {
         Write-TrayError ($_ | Out-String)
         Show-Balloon ('无法打开浏览器：' + $_.Exception.Message) 'Error'

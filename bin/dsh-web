@@ -9,6 +9,7 @@ set -u
 STATE_DIR="${DSH_WEB_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/dsh-web}"
 LOG_FILE="$STATE_DIR/web.log"
 PID_FILE="$STATE_DIR/web.pid"
+URL_FILE="$STATE_DIR/web.url"
 PORT="${DSH_WEB_PORT:-3080}"
 HOST="${DSH_WEB_HOST:-127.0.0.1}"
 ADOPT="${DSH_WEB_ADOPT:-1}"
@@ -68,11 +69,14 @@ server_pid() {
       printf '%s\n' "$p"; return 0
     fi
     rm -f "$PID_FILE" 2>/dev/null || true
+    rm -f "$URL_FILE" 2>/dev/null || true
   fi
   if [ "$ADOPT" = "1" ]; then
     p=$(listener_pid "$PORT")
     if [ -n "$p" ] && is_dsh_web "$p"; then
       printf '%s\n' "$p" > "$PID_FILE" 2>/dev/null || true
+      # Adopted instance: its launch token never reached our log.
+      rm -f "$URL_FILE" 2>/dev/null || true
       printf '%s\n' "$p"; return 0
     fi
   fi
@@ -90,8 +94,28 @@ wait_port() {
   return 1
 }
 
+# Wait for the launch URL dsh prints after its plugins load, then record it
+# with the owning pid. The token only authenticates that process, so a stale
+# entry must never survive a restart.
+save_url() {
+  local pid="$1" line="$2" i u
+  for i in $(seq 1 40); do
+    u="$(tail -n +$((line + 1)) "$LOG_FILE" 2>/dev/null \
+      | grep -m1 '^dsh web: http' \
+      | sed 's/^dsh web: //' \
+      | tr -d '\r')"
+    if [ -n "$u" ]; then
+      printf '%s\t%s\n' "$pid" "$u" > "$URL_FILE" 2>/dev/null || true
+      chmod 600 "$URL_FILE" 2>/dev/null || true
+      return 0
+    fi
+    sleep 0.25
+  done
+  return 1
+}
+
 start() {
-  local pid bin p
+  local pid bin p line
   if pid=$(server_pid); then
     log "already running (pid $pid) on http://$HOST:$PORT"
     return 0
@@ -104,6 +128,7 @@ start() {
   # dsh's shebang is "#!/usr/bin/env node": make the matching node reachable
   # even when launched from Windows without an nvm-initialized PATH.
   export PATH="$(dirname "$bin"):$PATH"
+  line=$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d ' ' || echo 0)
   printf '\n--- %s starting: %s web --host %s --port %s --no-open ---\n' \
     "$(date -Is)" "$bin" "$HOST" "$PORT" >> "$LOG_FILE"
   setsid "$bin" web --host "$HOST" --port "$PORT" --no-open >> "$LOG_FILE" 2>&1 < /dev/null &
@@ -111,6 +136,7 @@ start() {
   if wait_port; then
     p=$(listener_pid "$PORT")
     [ -n "$p" ] && printf '%s\n' "$p" > "$PID_FILE"
+    [ -n "$p" ] && save_url "$p" "$line" || true
     log "started (pid ${p:-?}) on http://$HOST:$PORT"
     return 0
   fi
@@ -136,6 +162,7 @@ stop() {
     sleep 0.5
   fi
   rm -f "$PID_FILE" 2>/dev/null || true
+  rm -f "$URL_FILE" 2>/dev/null || true
   log "stopped (pid $pid)"
 }
 
@@ -147,6 +174,36 @@ status() {
   fi
   log "stopped"
   return 3
+}
+
+# Print the authenticated URL of the running instance when that instance was
+# started by this script. dsh prints the URL once with a per-process launch
+# token; the token only authenticates the process that printed it. Bake a
+# timestamp check against /proc so an adopted or manually started instance
+# (whose token we never saw) falls back to the bare URL.
+url() {
+  local pid u start_raw start_epoch pid_epoch
+  pid="$(server_pid 2>/dev/null || true)"
+  if [ -n "$pid" ] && [ -f "$URL_FILE" ]; then
+    u="$(awk -F '\t' -v p="$pid" '$1 == p { print $2; exit }' "$URL_FILE" 2>/dev/null)"
+    if [ -n "$u" ]; then
+      printf '%s\n' "$u"
+      return 0
+    fi
+  fi
+  u="$(tac "$LOG_FILE" 2>/dev/null | grep -m1 '^dsh web: http' | sed 's/^dsh web: //' | tr -d '\r')"
+  if [ -z "$u" ] || [ -z "$pid" ]; then
+    printf 'http://%s:%s\n' "$HOST" "$PORT"
+    return 0
+  fi
+  start_raw="$(tac "$LOG_FILE" 2>/dev/null | grep -m1 '^--- .* starting: ' | sed 's/^--- \([^ ]*\) starting: .*/\1/' | tr -d '\r')"
+  start_epoch="$(date -d "$start_raw" +%s 2>/dev/null || echo 0)"
+  pid_epoch="$(stat -c %Y "/proc/$pid" 2>/dev/null || echo 0)"
+  if [ "$start_epoch" -gt 0 ] && [ "$pid_epoch" -gt 0 ] && [ "$start_epoch" -ge $((pid_epoch - 60)) ]; then
+    printf '%s\n' "$u"
+  else
+    printf 'http://%s:%s\n' "$HOST" "$PORT"
+  fi
 }
 
 case "${1:-}" in
@@ -163,6 +220,9 @@ case "${1:-}" in
   status)
     status
     ;;
+  url)
+    url
+    ;;
   logs)
     exec tail -n "${2:-200}" -f "$LOG_FILE"
     ;;
@@ -174,12 +234,13 @@ case "${1:-}" in
     ;;
   *)
     cat <<EOF
-Usage: dsh-web {start|stop|restart|status|logs|run}
+Usage: dsh-web {start|stop|restart|status|url|logs|run}
 
   start    start dsh web in the background, detached from the terminal
   stop     stop the background server
   restart  stop then start
   status   print running/stopped (exit code 3 when stopped)
+  url      print the authenticated URL of the running instance
   logs     follow the server log
   run      run in the foreground (for debugging)
 
