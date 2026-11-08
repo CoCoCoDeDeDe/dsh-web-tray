@@ -437,6 +437,7 @@ namespace DshWebTray
             {
                 DeleteIfExists(Path.Combine(Paths.StartupDir, "DSH Web Tray.lnk"));
                 DeleteIfExists(Path.Combine(Paths.StartupDir, "DSH Web Server.lnk"));
+                Autostart.SetWeb(false);
                 DeleteIfExists(Path.Combine(Paths.ProgramsDir, "DSH Web Tray.lnk"));
                 DeleteIfExists(Path.Combine(Paths.DesktopDir, "DSH Web Tray.lnk"));
                 MessageBox.Show("已删除快捷方式和开机自启。\n\n配置文件仍保留在：\n" + Paths.AppDir +
@@ -537,11 +538,9 @@ namespace DshWebTray
             {
                 ShellLink.Create(trayStartup, exe, "", Paths.AppDir, exe, "DSH Web tray controller");
             }
-            string webStartup = Path.Combine(Paths.StartupDir, "DSH Web Server.lnk");
-            if (File.Exists(webStartup))
-            {
-                ShellLink.Create(webStartup, exe, "--start-web", Paths.AppDir, exe, "Start dsh web at logon");
-            }
+            // The logon web autostart lives in HKCU\...\Run so Windows shows
+            // it under a distinct name instead of a second DSHWebTray.exe.
+            Autostart.MigrateOldShortcut();
         }
 
         private static void DeleteIfExists(string path)
@@ -718,6 +717,55 @@ namespace DshWebTray
         }
     }
 
+    internal static class Autostart
+    {
+        private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string RunValue = "DSH Web Server";
+
+        public static bool WebEnabled
+        {
+            get
+            {
+                try
+                {
+                    using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
+                    {
+                        if (k == null) return false;
+                        return k.GetValue(RunValue) != null;
+                    }
+                }
+                catch { return false; }
+            }
+        }
+
+        public static void SetWeb(bool enable)
+        {
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
+            {
+                if (k == null) throw new InvalidOperationException("cannot open Run key");
+                if (enable) k.SetValue(RunValue, "\"" + Paths.ExePath + "\" --start-web");
+                else k.DeleteValue(RunValue, false);
+            }
+        }
+
+        // Older builds created a second Startup shortcut that Windows showed
+        // as another DSHWebTray.exe. Convert it once, then remove it.
+        public static void MigrateOldShortcut()
+        {
+            string old = Path.Combine(Paths.StartupDir, "DSH Web Server.lnk");
+            if (!File.Exists(old)) return;
+            try
+            {
+                File.Delete(old);
+                SetWeb(true);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex);
+            }
+        }
+    }
+
     internal sealed class TrayApp : ApplicationContext
     {
         private readonly Config config;
@@ -756,6 +804,7 @@ namespace DshWebTray
 
         public TrayApp(Config c, string preview)
         {
+            Autostart.MigrateOldShortcut();
             config = c;
             client = new DshClient(c);
             previewPath = preview;
@@ -795,7 +844,7 @@ namespace DshWebTray
             {
                 try
                 {
-                    if (running || File.Exists(WebStartupLink())) RefreshState();
+                    if (running || Autostart.WebEnabled) RefreshState();
                 }
                 catch (Exception ex) { Log.Error(ex); }
             };
@@ -995,7 +1044,7 @@ namespace DshWebTray
             miStop.Enabled = running;
             miRestart.Enabled = running;
             miTrayAutostart.Checked = File.Exists(TrayStartupLink());
-            miWebAutostart.Checked = File.Exists(WebStartupLink());
+            miWebAutostart.Checked = Autostart.WebEnabled;
         }
 
         private void RefreshState()
@@ -1107,11 +1156,6 @@ namespace DshWebTray
             return Path.Combine(Paths.StartupDir, "DSH Web Tray.lnk");
         }
 
-        private string WebStartupLink()
-        {
-            return Path.Combine(Paths.StartupDir, "DSH Web Server.lnk");
-        }
-
         private void ToggleTrayAutostart()
         {
             string lnk = TrayStartupLink();
@@ -1139,20 +1183,11 @@ namespace DshWebTray
 
         private void ToggleWebAutostart()
         {
-            string lnk = WebStartupLink();
-            bool enable = !File.Exists(lnk);
+            bool enable = !Autostart.WebEnabled;
             try
             {
-                if (enable)
-                {
-                    ShellLink.Create(lnk, Paths.ExePath, "--start-web", Paths.AppDir, Paths.ExePath, "Start dsh web at logon");
-                    ShowBalloon("dsh web 已设置为登录时自动启动", "Info");
-                }
-                else
-                {
-                    File.Delete(lnk);
-                    ShowBalloon("已取消 dsh web 开机自启", "Info");
-                }
+                Autostart.SetWeb(enable);
+                ShowBalloon(enable ? "dsh web 已设置为登录时自动启动" : "已取消 dsh web 开机自启", "Info");
             }
             catch (Exception ex)
             {

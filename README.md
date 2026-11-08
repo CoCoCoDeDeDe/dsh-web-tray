@@ -95,7 +95,8 @@ DSH_WIN_APPDIR=/mnt/c/Users/<you>/AppData/Local/DSH ./install.sh --restart
 
 运行时依赖 Windows 10/11 自带的 .NET Framework 4.8，不需要安装 .NET SDK，
 也不需要管理员权限。exe 未签名，首次运行 SmartScreen 可能提示「更多信息 →
-仍要运行」。
+仍要运行」。两个自启在 Windows 启动管理里显示为 `DSHWebTray.exe` 和
+`DSH Web Server`，不会重复。
 
 构建：
 
@@ -110,10 +111,14 @@ DSH_WIN_APPDIR=/mnt/c/Users/<you>/AppData/Local/DSH ./install.sh --restart
 
 菜单里有两个独立开关：
 
-| 菜单项 | 创建的 Startup 快捷方式 | 登录时行为 |
+| 菜单项 | 实现 | 登录时行为 |
 | --- | --- | --- |
-| 托盘开机自启 | `DSH Web Tray.lnk` → `dsh-web-tray.vbs` | 启动托盘 |
-| dsh web 开机自启 | `DSH Web Server.lnk` → `dsh-web-autostart.vbs` | 运行 `dsh-web start`，启动服务 |
+| 托盘开机自启 | Startup\`DSH Web Tray.lnk` → exe | 启动托盘 |
+| dsh web 开机自启 | `HKCU\...\Run` 的 `DSH Web Server` → `exe --start-web` | 运行 `dsh-web start` |
+
+exe 版把 dsh web 自启放在 Run 键里，所以 Windows「设置 → 应用 → 启动」会显示
+`DSHWebTray.exe` 和 `DSH Web Server` 两个不同名字，不会出现两个同名 exe。
+PowerShell 版仍用两个 Startup 快捷方式。
 
 它们互不依赖：
 
