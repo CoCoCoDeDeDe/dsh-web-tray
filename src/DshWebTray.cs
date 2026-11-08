@@ -722,47 +722,65 @@ namespace DshWebTray
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunValue = "DSH Web Server";
 
+        private static string WebMarker
+        {
+            get { return Path.Combine(Paths.AppDir, "start-web-at-logon"); }
+        }
+
         public static bool WebEnabled
         {
-            get
-            {
-                try
-                {
-                    using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
-                    {
-                        if (k == null) return false;
-                        return k.GetValue(RunValue) != null;
-                    }
-                }
-                catch { return false; }
-            }
+            get { return File.Exists(WebMarker); }
         }
 
+        // The tray is the only logon entry. "Start dsh web at logon" is a
+        // marker the tray reads when it starts, so Windows shows one item.
         public static void SetWeb(bool enable)
         {
-            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
+            if (enable)
             {
-                if (k == null) throw new InvalidOperationException("cannot open Run key");
-                if (enable) k.SetValue(RunValue, "\"" + Paths.ExePath + "\" --start-web");
-                else k.DeleteValue(RunValue, false);
+                Directory.CreateDirectory(Paths.AppDir);
+                File.WriteAllText(WebMarker, "1");
             }
+            else if (File.Exists(WebMarker))
+            {
+                File.Delete(WebMarker);
+            }
+
+            // v0.3.1 used a Run value; drop it if it is still around.
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    if (k != null) k.DeleteValue(RunValue, false);
+                }
+            }
+            catch { }
         }
 
-        // Older builds created a second Startup shortcut that Windows showed
-        // as another DSHWebTray.exe. Convert it once, then remove it.
+        private static bool RunValueExists()
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
+                {
+                    return k != null && k.GetValue(RunValue) != null;
+                }
+            }
+            catch { return false; }
+        }
+
+        // Convert entries written by older builds into the marker.
         public static void MigrateOldShortcut()
         {
             string old = Path.Combine(Paths.StartupDir, "DSH Web Server.lnk");
-            if (!File.Exists(old)) return;
-            try
+            bool hadShortcut = File.Exists(old);
+            bool hadRun = RunValueExists();
+            if (hadShortcut)
             {
-                File.Delete(old);
-                SetWeb(true);
+                try { File.Delete(old); }
+                catch (Exception ex) { Log.Error(ex); }
             }
-            catch (Exception ex)
-            {
-                Log.Error(ex);
-            }
+            if (hadShortcut || hadRun) SetWeb(true);
         }
     }
 
@@ -837,6 +855,7 @@ namespace DshWebTray
 
             UpdateUi();
             RefreshState();
+            if (!running && Autostart.WebEnabled) client.StartWebDetached();
 
             poll = new Timer();
             poll.Interval = 10000;
@@ -1187,7 +1206,12 @@ namespace DshWebTray
             try
             {
                 Autostart.SetWeb(enable);
-                ShowBalloon(enable ? "dsh web 已设置为登录时自动启动" : "已取消 dsh web 开机自启", "Info");
+                if (enable && !File.Exists(TrayStartupLink()))
+                {
+                    // The web autostart rides on the tray, so enable the tray too.
+                    ShellLink.Create(TrayStartupLink(), Paths.ExePath, "", Paths.AppDir, Paths.ExePath, "DSH Web tray controller");
+                }
+                ShowBalloon(enable ? "登录时将启动托盘并自动启动 dsh web" : "已取消 dsh web 开机自启", "Info");
             }
             catch (Exception ex)
             {
