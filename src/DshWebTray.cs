@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -328,11 +328,20 @@ namespace DshWebTray
             Result r = Run("url");
             if (r.Code == 0)
             {
-                string u = r.Text.Trim();
-                if (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                    u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                // Runner.Exec combines stdout and stderr. A diagnostic warning
+                // on stderr must not turn the URL into an invalid multi-line
+                // ShellExecute target. Accept only one clean absolute URL line.
+                foreach (string rawLine in r.Text.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
-                    return u;
+                    string u = rawLine.Trim();
+                    Uri parsed;
+                    if ((u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                         u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
+                        u.IndexOfAny(new char[] { ' ', '\t' }) < 0 &&
+                        Uri.TryCreate(u, UriKind.Absolute, out parsed))
+                    {
+                        return u;
+                    }
                 }
             }
             return config.Url;
