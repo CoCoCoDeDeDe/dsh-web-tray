@@ -100,10 +100,14 @@ wait_port() {
 save_url() {
   local pid="$1" line="$2" i u
   for i in $(seq 1 40); do
+    # Be tolerant of a log that contains NUL bytes from an interrupted WSL
+    # session. Without -a, grep treats the log as binary, suppresses the URL
+    # on stdout and emits a warning on stderr; callers can then lose the
+    # launch URL or receive the warning mixed into their URL output.
     u="$(tail -n +$((line + 1)) "$LOG_FILE" 2>/dev/null \
-      | grep -m1 '^dsh web: http' \
+      | grep -a -m1 '^dsh web: http' \
       | sed 's/^dsh web: //' \
-      | tr -d '\r')"
+      | tr -d '\r\000')"
     if [ -n "$u" ]; then
       printf '%s\t%s\n' "$pid" "$u" > "$URL_FILE" 2>/dev/null || true
       chmod 600 "$URL_FILE" 2>/dev/null || true
@@ -191,15 +195,19 @@ url() {
       return 0
     fi
   fi
-  u="$(tac "$LOG_FILE" 2>/dev/null | grep -m1 '^dsh web: http' | sed 's/^dsh web: //' | tr -d '\r')"
+  u="$(tac "$LOG_FILE" 2>/dev/null | grep -a -m1 '^dsh web: http' | sed 's/^dsh web: //' | tr -d '\r\000')"
   if [ -z "$u" ] || [ -z "$pid" ]; then
     printf 'http://%s:%s\n' "$HOST" "$PORT"
     return 0
   fi
-  start_raw="$(tac "$LOG_FILE" 2>/dev/null | grep -m1 '^--- .* starting: ' | sed 's/^--- \([^ ]*\) starting: .*/\1/' | tr -d '\r')"
+  start_raw="$(tac "$LOG_FILE" 2>/dev/null | grep -a -m1 '^--- .* starting: ' | sed 's/^--- \([^ ]*\) starting: .*/\1/' | tr -d '\r\000')"
   start_epoch="$(date -d "$start_raw" +%s 2>/dev/null || echo 0)"
   pid_epoch="$(stat -c %Y "/proc/$pid" 2>/dev/null || echo 0)"
   if [ "$start_epoch" -gt 0 ] && [ "$pid_epoch" -gt 0 ] && [ "$start_epoch" -ge $((pid_epoch - 60)) ]; then
+    # Self-heal a missing/stale URL_FILE when the log entry belongs to the
+    # currently running pid and the timestamp check passed.
+    printf '%s\t%s\n' "$pid" "$u" > "$URL_FILE" 2>/dev/null || true
+    chmod 600 "$URL_FILE" 2>/dev/null || true
     printf '%s\n' "$u"
   else
     printf 'http://%s:%s\n' "$HOST" "$PORT"
